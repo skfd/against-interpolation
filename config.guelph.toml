@@ -16,9 +16,11 @@ neighbourhood_name_field = "AREA_NAME"
 
 [osm]
 bbox = [43.47, -80.34, 43.60, -80.13]
-overpass_url = "https://overpass-api.de/api/interpreter"
-fallback_urls = ["https://overpass.private.coffee/api/interpreter",
+overpass_url = "http://127.0.0.1:12345/api/interpreter"
+fallback_urls = ["https://overpass-api.de/api/interpreter",
+                 "https://overpass.private.coffee/api/interpreter",
                  "https://maps.mail.ru/osm/tools/overpass/api/interpreter"]
+max_age_days = 3
 attempts = 10
 tile_deg = 0.05
 request_delay_s = 1.0

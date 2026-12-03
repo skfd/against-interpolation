@@ -92,6 +92,23 @@ def _normalize_way(way: dict, nodes: dict[int, dict]) -> dict | None:
 _BUSY = (429, 500, 502, 503, 504)
 
 
+def _age_days(resp) -> float | None:
+    """How old the reply's OSM is (osm3s.timestamp_osm_base), or None if it does not say.
+
+    The first endpoint is this machine's own Overpass, kept current by a daily
+    diff loop; if that loop stalls, its answers still look like success. An
+    undated or unparsable reply is let through, as before this check existed.
+    """
+    try:
+        stamp = resp.json()["osm3s"]["timestamp_osm_base"]
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except Exception:  # noqa: BLE001 -- no JSON, no osm3s, garbled stamp
+        return None
+    if when.tzinfo is None:
+        return None
+    return (datetime.now(timezone.utc) - when).total_seconds() / 86400
+
+
 def _post_tile(session, cfg: Config, query: str, headers: dict, label: str):
     """POST one tile, riding out an overloaded Overpass.
 
@@ -119,10 +136,20 @@ def _post_tile(session, cfg: Config, query: str, headers: dict, label: str):
         else:
             if resp.status_code not in _BUSY or last:
                 resp.raise_for_status()
-                return resp
-            why = str(resp.status_code)
-            retry_after = resp.headers.get("Retry-After") or ""
-        wait = min(30 * (attempt + 1), 300)
+                age = _age_days(resp)
+                if age is None or age <= cfg.overpass_max_age_days:
+                    return resp
+                if last:
+                    raise RuntimeError(
+                        f"{url.split('/')[2]} answered with OSM {age:.1f} days old; "
+                        f"no endpoint had data under {cfg.overpass_max_age_days} days")
+                why = f"stale, OSM {age:.1f} days old"
+                retry_after = ""
+            else:
+                why = str(resp.status_code)
+                retry_after = resp.headers.get("Retry-After") or ""
+        # A stale endpoint is not busy: move on to the next one at once.
+        wait = 0 if why.startswith("stale") else min(30 * (attempt + 1), 300)
         if why.isdigit() and retry_after.isdigit():
             wait = int(retry_after)
         host = url.split("/")[2]

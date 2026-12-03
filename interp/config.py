@@ -46,6 +46,9 @@ class Config:
     # shedding load, and how many tries each tile gets in all.
     overpass_fallback_urls: list[str] = field(default_factory=list)
     overpass_attempts: int = 5
+    # A reply whose osm3s.timestamp_osm_base is older than this counts as no
+    # answer, and the next endpoint is tried at once.
+    overpass_max_age_days: float = 3.0
     user_agent: str = "against-interpolation (Toronto OSM cleanup)"
     # Neighbourhoods: either a CKAN package_show URL (Toronto) or a URL that
     # serves GeoJSON directly (ArcGIS ...&f=geojson).
@@ -117,6 +120,7 @@ def load(city: str | None = None) -> Config:
         out.instructions_path = ROOT / mr["instructions"]
     out.overpass_fallback_urls = list(osm.get("fallback_urls", []))
     out.overpass_attempts = int(osm.get("attempts", out.overpass_attempts))
+    out.overpass_max_age_days = float(osm.get("max_age_days", out.overpass_max_age_days))
     out.user_agent = str(osm.get("user_agent", out.user_agent))
     out.hoods_url = str(c.get("neighbourhoods_url", out.hoods_url))
     out.hood_name_field = str(c.get("neighbourhood_name_field", out.hood_name_field))

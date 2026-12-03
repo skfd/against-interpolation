@@ -178,13 +178,25 @@ def test_refresh_plan_way_moved_hoods_not_reuploaded():
 # --- second city (Guelph): retry, task kinds, neighbour hold, properties ---
 
 class _Resp:
-    def __init__(self, code):
+    def __init__(self, code, base=None):
         self.status_code = code
         self.headers = {}
+        self.base = base
 
     def raise_for_status(self):
         if self.status_code >= 400:
             raise RuntimeError(f"HTTP {self.status_code}")
+
+    def json(self):
+        if self.base is None:
+            raise ValueError("no JSON")
+        return {"osm3s": {"timestamp_osm_base": self.base}, "elements": []}
+
+
+def _stamp(days_ago):
+    from datetime import datetime, timedelta, timezone
+    when = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class _Session:
@@ -197,7 +209,7 @@ class _Session:
         step = self.script.pop(0)
         if isinstance(step, Exception):
             raise step
-        return _Resp(step)
+        return _Resp(*step) if isinstance(step, tuple) else _Resp(step)
 
 
 def _retry_cfg(attempts=10):
@@ -218,6 +230,38 @@ def test_post_tile_rotates_endpoints_and_rides_out_busy(monkeypatch):
     assert resp.status_code == 200
     assert s.urls == ["https://main/api", "https://mirror/api",
                       "https://main/api", "https://mirror/api"]
+
+
+def test_post_tile_skips_a_stale_endpoint_without_waiting(monkeypatch):
+    from interp import osm
+    waits = []
+    monkeypatch.setattr(osm.time, "sleep", waits.append)
+    s = _Session([(200, _stamp(10)), (200, _stamp(0.5))])
+    resp = osm._post_tile(s, _retry_cfg(), "q", {}, "tile 1/1")
+    assert resp.status_code == 200
+    assert s.urls == ["https://main/api", "https://mirror/api"]
+    assert waits == [0]
+
+
+def test_post_tile_takes_a_fresh_or_undated_reply(monkeypatch):
+    from interp import osm
+    monkeypatch.setattr(osm.time, "sleep", lambda s: None)
+    for step in [(200, _stamp(1)), 200]:
+        s = _Session([step])
+        assert osm._post_tile(s, _retry_cfg(), "q", {}, "tile 1/1").status_code == 200
+        assert len(s.urls) == 1
+
+
+def test_post_tile_refuses_only_stale_replies(monkeypatch):
+    from interp import osm
+    monkeypatch.setattr(osm.time, "sleep", lambda s: None)
+    s = _Session([(200, _stamp(10))] * 2)
+    try:
+        osm._post_tile(s, _retry_cfg(attempts=2), "q", {}, "tile 1/1")
+    except RuntimeError as e:
+        assert "days old" in str(e)
+    else:
+        raise AssertionError("stale data on the last try must not pass")
 
 
 def test_post_tile_fails_fast_on_a_real_error(monkeypatch):
