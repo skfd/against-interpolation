@@ -115,8 +115,9 @@ python run.py fetch --bbox "43.645,-79.42,43.665,-79.39"
 python run.py build
 python run.py stats          # coverage breakdown of the last build
 
-# 3. Create the challenge and upload tasks. Needs MAPROULETTE_API_KEY set and
-#    a real project_id. Preview first:
+# 3. Upload tasks to challenges that already exist in the project, found by
+#    name. Needs MAPROULETTE_API_KEY set and a real project_id. Preview first
+#    (it names the challenges you still have to create on maproulette.org):
 python run.py create --dry-run
 python run.py create --limit 20      # upload a small first batch
 python run.py create                 # full upload
@@ -124,17 +125,19 @@ python run.py create --name "..."    # override the challenge name (test runs)
 python run.py create --by-neighbourhood   # one challenge per neighbourhood
 
 # 4. Later: sync the live challenges with a fresh fetch+build. Closes tasks
-#    whose ways are gone from OSM (marked alreadyFixed) and uploads tasks for
+#    whose ways are gone from OSM and uploads tasks for
 #    newly eligible ways. Mapper-set statuses are never overwritten.
 python run.py fetch --force && python run.py build
-python run.py refresh --dry-run      # preview the per-challenge diff
+python run.py refresh --dry-run      # preview per challenge; needs no token
 python run.py refresh                # apply it
 ```
 
-Set the API key (PowerShell):
+MapRoulette removed API keys in autumn 2026. Create an **access token** in your
+maproulette.org settings with the `challenges:write` scope (it starts with `mrt_`,
+is shown once, and stops working after 90 days unused), then (PowerShell):
 
 ```powershell
-$env:MAPROULETTE_API_KEY = "<your key>"
+$env:MAPROULETTE_API_KEY = "<your token>"
 ```
 
 ## Outputs (under `data/`, gitignored)
@@ -161,14 +164,19 @@ $env:MAPROULETTE_API_KEY = "<your key>"
   when it is more than a week old (refetch + rebuild before uploading). Every
   created challenge is recorded in the committed `manifest.json` (challenge id,
   neighbourhood, way ids, fetch time), which is what `refresh` diffs against.
-- **Refresh rules:** a task is closed (`alreadyFixed`) only when its way is
+- **Refresh rules:** a task is closed only when its way is
   gone from the raw OSM fetch — not merely absent from `tasks.geojson`, since
   a way can drop out of the build while still existing in OSM. Only tasks
   still in `created`/`skipped` status are ever touched; fixed, falsePositive
-  and other mapper-set statuses always win. New tasks are `addTasks`-ed to the
-  existing neighbourhood challenge; existing tasks are never re-uploaded.
-- `create` is the only outward-facing step. It validates the project before
-  creating anything, then PUTs **one FeatureCollection per task** (MapRoulette's
-  `addTasks` parses a single JSON value per request — the `U+001E` prefix is
-  stripped before upload). Challenges are created as difficulty 3 (expert) with
-  `requiresLocal` set.
+  and other mapper-set statuses always win. New tasks go to the
+  existing neighbourhood challenge, and a closed task is never uploaded again.
+- **Uploads replace a challenge's whole task set.** MapRoulette's v3 API has no
+  "add" or "close": one PUT closes the open tasks it leaves out and reopens the
+  closed ones it includes. So every upload carries the open tasks that should stay
+  open, exactly as MapRoulette stores them, and if the current list cannot be read
+  completely, nothing is uploaded.
+- **Failures:** a new task MapRoulette refuses is dropped and reported; a challenge
+  that fails is skipped. The rest goes on, and the command exits 1 at the end.
+- `create` and `refresh` are the outward-facing steps. The API cannot yet create a
+  challenge in a chosen project, so `create` fills challenges made by hand. Make
+  them difficulty "expert" and requiring local knowledge.

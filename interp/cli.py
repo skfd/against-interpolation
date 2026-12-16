@@ -6,7 +6,9 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import coverage, hoods, osm, tasks
+import requests
+
+from . import coverage, hoods, osm, refresh, tasks
 from .config import CITY_ENV, Config, load
 
 _TASKS_FILE = "tasks.geojson"
@@ -211,9 +213,7 @@ def _record_in_manifest(
         else {"project_id": project_id, "challenges": {}}
     )
     way_ids = [
-        int(json.loads(ln.lstrip(chr(0x1e)))["features"][0]["properties"]
-            ["osm_way"].split("/")[1])
-        for ln in lines
+        refresh.way_id(ln) for ln in lines
     ]
     manifest["challenges"][str(challenge_id)] = {
         "name": name,
@@ -248,8 +248,6 @@ def cmd_create(args, cfg: Config) -> None:
     if args.limit:
         task_lines = task_lines[: args.limit]
 
-    instruction = cfg.instructions_path.read_text(encoding="utf-8")
-
     fetched = _summary_fetched_at(cfg)
     _warn_if_stale(fetched)
 
@@ -277,40 +275,111 @@ def cmd_create(args, cfg: Config) -> None:
         print(f"Plan: create challenge '{challenge_name}' under project "
               f"{project_id} with {len(task_lines)} tasks.")
 
-    if args.dry_run:
-        # Offline-friendly preview: validate if a key is present, else just warn.
-        try:
-            name = maproulette.validate_project(cfg.mr_api_base, project_id)
-            print(f"  project OK: {name}")
-        except maproulette.MaprouletteError as e:
-            print(f"  (skipped project validation: {e})")
-        print("--dry-run: stopping before creating the challenge.")
-        return
-
     print(f"Validating project {project_id}...")
     name = maproulette.validate_project(cfg.mr_api_base, project_id)
     print(f"  project OK: {name}")
 
-    for hood, lines in sorted(groups.items(), key=lambda kv: kv[0] or ""):
-        full_name = f"{challenge_name} - {hood}" if hood else challenge_name
-        challenge_id = maproulette.create_challenge(
-            cfg.mr_api_base, project_id, full_name, instruction,
-            blurb=cfg.mr_blurb, checkin_comment=cfg.mr_checkin_comment,
+    # MapRoulette's v3 API, the only one that takes our token, puts every new
+    # challenge into the owner's default project. So the challenges are made by
+    # hand and found here by name, all of them before anything is uploaded.
+    existing = maproulette.challenges_by_name(cfg.mr_api_base, project_id)
+    names = {hood: f"{challenge_name} - {hood}" if hood else challenge_name
+             for hood in groups}
+    missing = sorted(n for n in names.values() if n not in existing)
+    if missing:
+        raise SystemExit(
+            f"MapRoulette's API cannot create a challenge in a chosen project. "
+            f"Create these in project {project_id} on maproulette.org, with the "
+            f"text of {cfg.instructions_path.name} as instructions, then run "
+            f"this again:\n  " + "\n  ".join(missing)
         )
-        print(f"Created challenge {challenge_id} '{full_name}'. Uploading "
-              f"{len(lines)} tasks...")
-        maproulette.add_tasks(cfg.mr_api_base, challenge_id, lines)
+
+    if args.dry_run:
+        print("--dry-run: stopping before uploading.")
+        return
+
+    maproulette.check_token(cfg.mr_api_base)
+    failures: list[str] = []
+    for hood, lines in sorted(groups.items(), key=lambda kv: kv[0] or ""):
+        full_name, challenge_id = names[hood], existing[names[hood]]
+        print(f"Uploading {len(lines)} tasks to challenge {challenge_id} "
+              f"'{full_name}'...")
+        by_way = {refresh.way_id(ln): ln for ln in lines}
+        try:
+            refused = _sync_challenge(cfg, challenge_id, [], by_way, failures)
+        except (maproulette.MaprouletteError, requests.RequestException) as e:
+            _note_failure(failures, full_name, e)
+            continue
         _record_in_manifest(
             cfg.manifest_path, project_id, challenge_id, full_name, hood,
-            lines, fetched,
+            [ln for w, ln in by_way.items() if w not in refused], fetched,
         )
+    _fail_if_any(failures)
     print(
         f"Done. View: https://maproulette.org/admin/project/{project_id}"
     )
 
 
+def _note_failure(failures: list[str], name: str, error) -> None:
+    print(f"  FAILED: {error}")
+    failures.append(f"{name}: {error}")
+
+
+def _fail_if_any(failures: list[str]) -> None:
+    """Exit 1, so the scheduled task counts as failed."""
+    if failures:
+        raise SystemExit(f"\n{len(failures)} failure(s):\n  " + "\n  ".join(failures))
+
+
+def _sync_challenge(
+    cfg: Config, challenge_id: int, gone: list[int], new: dict[int, str],
+    failures: list[str], dry_run: bool = False,
+) -> set[int]:
+    """Close the tasks of `gone` ways and create those of `new` ones.
+
+    Returns the way ids MapRoulette refused, which are added to `failures`.
+    Raises if the challenge could not be updated at all.
+    """
+    from . import maproulette
+
+    live = maproulette.get_tasks(cfg.mr_api_base, challenge_id)
+    keep, close, create = refresh.challenge_changes(
+        live, gone, list(new), maproulette.REFRESHABLE_STATUSES
+    )
+    print(f"  {'would close' if dry_run else 'closing'} {len(close)} (way gone "
+          f"from OSM), {'create' if dry_run else 'creating'} {len(create)}, "
+          f"{len(keep)} stay open")
+    if dry_run or not (close or create):
+        return set()
+
+    unsendable = [t["name"] for t in keep if t["feature"] is None]
+    if unsendable:
+        raise maproulette.MaprouletteError(
+            f"Challenge {challenge_id} was not updated: these tasks cannot be "
+            f"sent back as they are stored, and leaving them out would close "
+            f"them: {', '.join(unsendable)}"
+        )
+    features = [
+        maproulette.to_feature(json.loads(new[w].lstrip(tasks.RS)), f"way/{w}")
+        for w in create
+    ]
+    summary, refused = maproulette.upload_tasks(
+        cfg.mr_api_base, challenge_id, [t["feature"] for t in keep], features
+    )
+    print(f"  done: {summary['created']} created, {summary['closed']} closed, "
+          f"{summary['open_tasks']} open")
+    for key, why in refused.items():
+        _note_failure(failures, f"challenge {challenge_id}", f"refused {key}: {why}")
+    if summary["closed"] > len(close) or summary["reopened"]:
+        _note_failure(
+            failures, f"challenge {challenge_id}",
+            f"changed more than planned: {summary['closed']} closed instead of "
+            f"{len(close)}, {summary['reopened']} reopened")
+    return {int(key.split("/")[1]) for key in refused}
+
+
 def cmd_refresh(args, cfg: Config) -> None:
-    from . import maproulette, refresh
+    from . import maproulette
 
     manifest_path = cfg.manifest_path
     if not manifest_path.exists():
@@ -363,58 +432,41 @@ def cmd_refresh(args, cfg: Config) -> None:
         for hood in orphan_hoods:
             print(f"  {len(hood_lines[hood]):>5}  {hood}")
 
-    if args.dry_run:
-        print("--dry-run: stopping before touching MapRoulette.")
-        return
     if not todo:
         print("Nothing to do.")
         return
+    if args.dry_run:
+        print("\n--dry-run: reading the live tasks, changing nothing.")
+    else:
+        maproulette.check_token(cfg.mr_api_base)
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    failures: list[str] = []
     for e in todo:
         cid = e["challenge_id"]
         ch = manifest["challenges"][str(cid)]
         print(f"\n{e['name']} (challenge {cid}):")
-        # Live task list (name "way/<id>" -> id/status), used both to skip
-        # tasks a mapper already closed and to make re-runs idempotent.
-        by_way: dict[int, dict] = {}
-        for t in maproulette.get_tasks(cfg.mr_api_base, cid):
-            if t["name"].startswith("way/"):
-                by_way[int(t["name"].split("/")[1])] = t
-        if e["gone"]:
-            to_mark, closed, not_found = [], 0, 0
-            for way_id in e["gone"]:
-                t = by_way.get(way_id)
-                if t is None:
-                    not_found += 1
-                elif t["status"] in maproulette.REFRESHABLE_STATUSES:
-                    to_mark.append(t["id"])
-                else:
-                    closed += 1
-            print(f"  {len(e['gone'])} ways gone from OSM: marking "
-                  f"{len(to_mark)} alreadyFixed ({closed} already closed by "
-                  f"mappers, {not_found} not found in MR)")
-            maproulette.set_task_statuses(
-                cfg.mr_api_base, to_mark, maproulette.STATUS_ALREADY_FIXED
+        lines = hood_lines.get(e["neighbourhood"], {})
+        try:
+            refused = _sync_challenge(
+                cfg, cid, e["gone"], {w: lines[w] for w in e["new"]}, failures,
+                dry_run=args.dry_run,
             )
-        if e["new"]:
-            # Skip ways MR already has a task for (interrupted earlier run).
-            to_upload = [w for w in e["new"] if w not in by_way]
-            if len(to_upload) < len(e["new"]):
-                print(f"  {len(e['new']) - len(to_upload)} new task(s) already "
-                      f"in MR (resumed run); skipping those")
-            if to_upload:
-                lines = [hood_lines[e["neighbourhood"]][w] for w in to_upload]
-                print(f"  uploading {len(lines)} new tasks...")
-                maproulette.add_tasks(cfg.mr_api_base, cid, lines)
-            # Record all of e["new"]: after this block they all exist in MR.
-            ch["way_ids"].extend(e["new"])
-            ch["task_count"] = len(ch["way_ids"])
+        except (maproulette.MaprouletteError, requests.RequestException) as err:
+            # One challenge failing must not cost the others their sync.
+            _note_failure(failures, e["name"], err)
+            continue
+        if args.dry_run:
+            continue
+        # All but the refused exist in MR now; those stay "new" for next time.
+        ch["way_ids"].extend(w for w in e["new"] if w not in refused)
+        ch["task_count"] = len(ch["way_ids"])
         ch["refreshed_at"] = now
         # Write after every challenge so an interrupted run can resume.
         manifest_path.write_text(
-            json.dumps(manifest, indent=2), encoding="utf-8"
+            json.dumps(manifest, indent=2), encoding="utf-8", newline="\n"
         )
+    _fail_if_any(failures)
     print("\nDone.")
 
 
@@ -436,7 +488,7 @@ def main(argv=None) -> None:
     s = sub.add_parser("stats", help="print the last build's coverage breakdown")
     s.set_defaults(func=cmd_stats)
 
-    c = sub.add_parser("create", help="create the MapRoulette challenge + upload")
+    c = sub.add_parser("create", help="upload the first tasks to challenges that exist by name")
     c.add_argument("--project-id", type=int, help="override config project id")
     c.add_argument("--name", help="override config challenge name")
     c.add_argument("--limit", type=int, help="upload only the first N tasks")
@@ -444,7 +496,7 @@ def main(argv=None) -> None:
                    help="one challenge per neighbourhood instead of one big one")
     c.add_argument("--hoods",
                    help="comma-separated neighbourhood filter (with --by-neighbourhood)")
-    c.add_argument("--dry-run", action="store_true", help="validate, don't create")
+    c.add_argument("--dry-run", action="store_true", help="validate, don't upload")
     c.set_defaults(func=cmd_create)
 
     r = sub.add_parser(

@@ -1,10 +1,13 @@
-"""Stage 3: create the MapRoulette challenge and upload the tasks.
+"""Stage 3: upload tasks to MapRoulette challenges and keep them in step.
 
-Requires the MAPROULETTE_API_KEY environment variable and a real
-maproulette.project_id in config.toml. Mirrors the auth/validation approach of
-the sibling bikeshare tool, but uploads tasks in batches (one challenge here can
-hold tens of thousands of lines, so per-task PUTs would take hours).
+Two API versions, on purpose. MapRoulette removed API keys in autumn 2026; the
+access tokens (mrt_...) that replaced them work only on v3, and v3 has one way to
+write tasks: PUT the complete set. v3 cannot list tasks yet, so reads still use
+v2, which is public and gets no credentials.
+
+Mirrors the sibling bikeshare tool's src/MaprouletteApi.cs.
 """
+import json
 import os
 import time
 
@@ -15,37 +18,53 @@ class MaprouletteError(RuntimeError):
     pass
 
 
-# MapRoulette task status codes (fixed enum, api /task/{id}/{status}).
+# MapRoulette task status codes (fixed enum).
 STATUS_CREATED = 0
 STATUS_SKIPPED = 3
-STATUS_ALREADY_FIXED = 5
-# The only statuses a refresh may overwrite. Everything else (fixed,
-# falsePositive, deleted, alreadyFixed, tooHard) is a mapper's judgment or a
-# prior refresh — never touch those.
+# The open statuses, and the only ones a refresh may change. Everything else
+# (fixed, falsePositive, deleted, alreadyFixed, tooHard, closed) is a mapper's
+# judgment or a prior refresh — never touch those.
 REFRESHABLE_STATUSES = {STATUS_CREATED, STATUS_SKIPPED}
 
+_TOKEN_VAR = "MAPROULETTE_API_KEY"
+_HOW_TO_GET_A_TOKEN = (
+    "Create an access token with the challenges:write scope in your "
+    f"maproulette.org settings (it starts with mrt_) and put it in {_TOKEN_VAR}."
+)
 
-def _api_key() -> str:
-    key = os.environ.get("MAPROULETTE_API_KEY")
-    if not key:
+
+def _token() -> str:
+    token = (os.environ.get(_TOKEN_VAR) or "").strip()
+    if not token:
         raise MaprouletteError(
-            "MAPROULETTE_API_KEY environment variable is not set."
+            f"{_TOKEN_VAR} environment variable is not set. {_HOW_TO_GET_A_TOKEN}"
         )
-    return key
+    if not token.startswith("mrt_"):
+        raise MaprouletteError(
+            f"{_TOKEN_VAR} holds an old MapRoulette API key, and MapRoulette no "
+            f"longer accepts those. {_HOW_TO_GET_A_TOKEN}"
+        )
+    return token
 
 
-def _session(api_key: str) -> requests.Session:
+def _v3(api_base: str) -> str:
+    """The v3 base that goes with the configured v2 one."""
+    return api_base.rsplit("/", 1)[0] + "/v3"
+
+
+def _session(with_token: bool = False) -> requests.Session:
     s = requests.Session()
-    s.headers.update({"apiKey": api_key, "User-Agent": "against-interpolation"})
+    s.headers.update({"User-Agent": "against-interpolation"})
+    if with_token:
+        s.headers["Authorization"] = f"Bearer {_token()}"
     return s
 
 
 def _request_with_retry(method, *args, retries: int = 4, **kwargs):
     """Issue a request, retrying transient network timeouts with backoff.
 
-    MapRoulette occasionally takes longer than the read timeout on a single
-    addTasks PUT; a lone timeout shouldn't abort an upload of dozens of
-    challenges. Only the connection-level timeouts/errors are retried — an HTTP
+    A lone timeout shouldn't abort a sync of dozens of challenges, and every
+    request here is safe to repeat: an upload states the whole task set. Only the connection-level timeouts/errors are retried — an HTTP
     error response is returned to the caller to handle.
     """
     transient = (requests.exceptions.Timeout, requests.exceptions.ConnectionError)
@@ -61,139 +80,175 @@ def _request_with_retry(method, *args, retries: int = 4, **kwargs):
             time.sleep(wait)
 
 
-def validate_project(api_base: str, project_id: int) -> str:
-    """Return the project name, or raise if it isn't accessible."""
-    s = _session(_api_key())
-    resp = s.get(f"{api_base}/project/{project_id}", timeout=60)
-    if resp.status_code == 404:
-        raise MaprouletteError(f"MapRoulette project {project_id} not found.")
+def _get_json(url: str, what: str, **params):
+    resp = _request_with_retry(_session().get, url, params=params, timeout=120)
+    if not resp.ok:
+        raise MaprouletteError(f"{what} failed ({resp.status_code}): {resp.text}")
+    return resp.json()
+
+
+def check_token(api_base: str) -> None:
+    """Raise unless MapRoulette accepts the token.
+
+    Reading a project proves nothing about it, because projects are public.
+    """
+    resp = _request_with_retry(
+        _session(with_token=True).get, f"{_v3(api_base)}/me", timeout=60
+    )
     if resp.status_code == 401:
         raise MaprouletteError(
-            f"Unauthorized for project {project_id}; check MAPROULETTE_API_KEY."
+            f"MapRoulette rejected the access token in {_TOKEN_VAR}: it is "
+            f"wrong, revoked, expired, or went unused for 90 days. "
+            f"{_HOW_TO_GET_A_TOKEN}"
         )
-    resp.raise_for_status()
-    return resp.json().get("name", f"project {project_id}")
-
-
-def create_challenge(
-    api_base: str, project_id: int, name: str, instruction: str,
-    blurb: str = "Retire redundant addr:interpolation lines in Toronto.",
-    checkin_comment: str = (
-        "Removed redundant addr:interpolation line (Toronto Open Data points) "
-        "#maproulette #toronto-interpolation-cleanup"),
-) -> int:
-    """Create an empty challenge under the project; return its id."""
-    s = _session(_api_key())
-    payload = {
-        "name": name,
-        "description": name,
-        "instruction": instruction,
-        "blurb": blurb,
-        "checkinComment": checkin_comment,
-        "enabled": True,
-        "difficulty": 3,  # 1=easy, 2=normal, 3=expert
-        "requiresLocal": True,  # requires local / specialized knowledge
-        "parent": project_id,
-    }
-    resp = _request_with_retry(
-        s.post, f"{api_base}/challenge", json=payload, timeout=120
-    )
     if not resp.ok:
         raise MaprouletteError(
-            f"Failed to create challenge ({resp.status_code}): {resp.text}"
+            f"Checking the access token failed ({resp.status_code}): {resp.text}"
         )
-    return resp.json()["id"]
+
+
+def validate_project(api_base: str, project_id: int) -> str:
+    """Return the project name, or raise if there is no such project."""
+    project = _get_json(
+        f"{api_base}/project/{project_id}", f"Reading project {project_id}"
+    )
+    return project.get("name", f"project {project_id}")
+
+
+def challenges_by_name(api_base: str, project_id: int) -> dict[str, int]:
+    """{name: id} of the project's challenges."""
+    listed = _get_json(
+        f"{api_base}/project/{project_id}/challenges",
+        f"Listing challenges of project {project_id}", limit=1000,
+    )
+    return {c["name"]: c["id"] for c in listed}
 
 
 def get_tasks(api_base: str, challenge_id: int) -> list[dict]:
-    """Return {id, name, status} for every task in the challenge.
+    """Return {id, name, status, feature} for every task in the challenge.
 
     Tasks created by our uploader are named after the feature's `@id`
     ("way/<osm id>"), so the name maps a task back to its OSM way.
+
+    The result decides which tasks an upload keeps, and an upload closes
+    whatever it leaves out, so a short read must never pass for the whole
+    challenge: the number of tasks is checked against v3's own count.
     """
-    s = _session(_api_key())
-    out: list[dict] = []
+    out: dict[int, dict] = {}
     page, limit = 0, 1000
     while True:
-        resp = _request_with_retry(
-            s.get,
+        batch = _get_json(
             f"{api_base}/challenge/{challenge_id}/tasks",
-            params={"limit": limit, "page": page},
-            timeout=120,
+            f"Listing tasks of challenge {challenge_id}", limit=limit, page=page,
         )
-        if not resp.ok:
-            raise MaprouletteError(
-                f"Failed to list tasks for challenge {challenge_id} "
-                f"({resp.status_code}): {resp.text}"
-            )
-        batch = resp.json()
-        out.extend(
-            {"id": t["id"], "name": t["name"], "status": t["status"]}
-            for t in batch
-        )
+        for t in batch:
+            out[t["id"]] = {
+                "id": t["id"], "name": t["name"], "status": t["status"],
+                "feature": to_feature(t.get("geometries"), t["name"]),
+            }
         if len(batch) < limit:
-            return out
+            break
         page += 1
-
-
-def set_task_statuses(
-    api_base: str,
-    task_ids: list[int],
-    status: int,
-    delay_s: float = 0.1,
-) -> None:
-    """Set the same status on each task (PUT /task/{id}/{status})."""
-    s = _session(_api_key())
-    total = len(task_ids)
-    for i, task_id in enumerate(task_ids, 1):
-        resp = _request_with_retry(
-            s.put, f"{api_base}/task/{task_id}/{status}", timeout=60
+    counts = _get_json(
+        f"{_v3(api_base)}/challenges/{challenge_id}",
+        f"Reading challenge {challenge_id}",
+    )["counts"]
+    expected = counts["open"] + counts["resolved"] + counts["closed"]
+    if len(out) != expected:
+        raise MaprouletteError(
+            f"Challenge {challenge_id} has {expected} tasks but {len(out)} were "
+            f"listed. Nothing was uploaded, because an upload closes every task "
+            f"it does not include."
         )
-        if not resp.ok:
-            raise MaprouletteError(
-                f"Failed to set status {status} on task {task_id} "
-                f"({resp.status_code}): {resp.text}"
-            )
-        if i % 50 == 0 or i == total:
-            print(f"  marked {i}/{total} tasks")
-        time.sleep(delay_s)
+    return list(out.values())
 
 
-def add_tasks(
-    api_base: str,
-    challenge_id: int,
-    task_lines: list[str],
-    delay_s: float = 0.1,
-) -> None:
-    """Upload tasks one FeatureCollection per request.
+def to_feature(collection: dict | None, key: str) -> dict | None:
+    """The one feature of a FeatureCollection, as v3 expects it.
 
-    MapRoulette's addTasks endpoint parses a single JSON value per PUT, so the
-    U+001E record-separator prefix (and concatenating multiple FeatureCollections
-    in one body) is rejected. We strip the RS and PUT each line individually,
-    matching the proven sibling bikeshare tool.
+    v3 matches tasks by the feature's id. None unless the collection holds
+    exactly one feature with a geometry.
     """
-    s = _session(_api_key())
-    url = f"{api_base}/challenge/{challenge_id}/addTasks"
-    total = len(task_lines)
-    ok = 0
-    for i, line in enumerate(task_lines, 1):
-        body = line.lstrip(chr(0x1e)).strip()  # drop U+001E record separator
-        if not body:
-            continue
-        resp = _request_with_retry(
-            s.put,
-            url,
-            data=body.encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            timeout=120,
-        )
-        if not resp.ok:
+    features = (collection or {}).get("features") or []
+    if len(features) != 1 or not features[0].get("geometry"):
+        return None
+    return {
+        "type": "Feature",
+        "id": key,
+        "geometry": features[0]["geometry"],
+        "properties": {**(features[0].get("properties") or {}), "@id": key},
+    }
+
+
+def upload_tasks(
+    api_base: str, challenge_id: int, keep: list[dict], new: list[dict],
+) -> tuple[dict, dict[str, str]]:
+    """Make the challenge's open tasks exactly `keep` + `new` (Features).
+
+    Returns (the server's summary, {refused new task: reason}).
+
+    The server applies an upload whole or not at all, and one bad feature
+    rejects it. A refused new task is dropped and the rest sent again. A refused
+    task the challenge already has is a different matter: leaving it out would
+    close it, so then nothing is uploaded and this raises.
+    """
+    kept = {f["id"] for f in keep}
+    remaining = keep + new
+    refused: dict[str, str] = {}
+    while True:
+        resp = _put_tasks(api_base, challenge_id, remaining)
+        if resp.ok:
+            return resp.json(), refused
+        rejected = _rejected(resp, remaining) if resp.status_code == 422 else {}
+        if not rejected:
             raise MaprouletteError(
-                f"addTasks failed on task {i}/{total} "
+                f"Uploading tasks to challenge {challenge_id} failed "
                 f"({resp.status_code}): {resp.text}"
             )
-        ok += 1
-        if i % 50 == 0 or i == total:
-            print(f"  uploaded {i}/{total} tasks")
-        time.sleep(delay_s)
-    print(f"  done: {ok}/{total} tasks created")
+        existing = {k: why for k, why in rejected.items() if k in kept}
+        if existing:
+            raise MaprouletteError(
+                f"Challenge {challenge_id} was not updated: MapRoulette refuses "
+                f"{len(existing)} task(s) it already has, and leaving them out "
+                f"would close them: "
+                + "; ".join(f"{k} {why}" for k, why in existing.items())
+            )
+        refused.update(rejected)
+        remaining = [f for f in remaining if f["id"] not in rejected]
+
+
+def _put_tasks(api_base: str, challenge_id: int, features: list[dict]):
+    body = "\n".join(
+        json.dumps(f, ensure_ascii=False, separators=(",", ":")) for f in features
+    ).encode("utf-8")
+    attempts = 4
+    for attempt in range(1, attempts + 1):
+        resp = _request_with_retry(
+            _session(with_token=True).put,
+            f"{_v3(api_base)}/challenges/{challenge_id}/tasks",
+            data=body,
+            headers={"Content-Type": "application/x-ndjson"},
+            timeout=360,
+        )
+        if resp.status_code != 503 or attempt == attempts:
+            return resp
+        after = resp.headers.get("Retry-After", "")
+        wait = int(after) if after.isdigit() else 10 * attempt
+        print(f"  MapRoulette is busy; retry {attempt}/{attempts - 1} in {wait}s...")
+        time.sleep(wait)
+
+
+def _rejected(resp, sent: list[dict]) -> dict[str, str]:
+    """{task key: reason} from a 422, or {} if an error names no single task."""
+    try:
+        errors = resp.json().get("errors") or []
+    except ValueError:
+        return {}
+    out: dict[str, str] = {}
+    for e in errors:
+        line = e.get("line")
+        if not isinstance(line, int) or not 1 <= line <= len(sent):
+            return {}
+        why = f"{e.get('pointer', '')} {e.get('message', 'refused')}".strip()
+        out.setdefault(sent[line - 1]["id"], why)
+    return out
