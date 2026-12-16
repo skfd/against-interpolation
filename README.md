@@ -63,7 +63,21 @@ one applies:
   range and parity (Eramosa Road 706–768 holds 750 and 756, which only the
   line records).
 
-The survey behind these rules is
+**Cities being prepared.** `config.oakville.toml` and `config.thunder-bay.toml`
+are drafts. `fetch`, `build` and `stats` work; `create` refuses while
+`project_id` is 0 or the instructions still hold a TODO. A line may only be
+deleted once the city's points are in OSM, so before going live:
+
+1. The address import has finished, at least for the wards to be published.
+2. The cleanup has its own forum post (Thunder Bay's import proposal promises
+   one), linked in `instructions/<city>.md` in place of the TODO.
+3. `project_id = 63965`, then `fetch --force`, `build` and `create --dry-run`.
+
+Until then both task only lines with a City point to check against, as Toronto
+does. Thunder Bay's proposal promises that in public. With
+`--by-neighbourhood --hoods <ward>` a finished ward can go first.
+
+The survey behind Guelph's rules is
 `guelph-address-import/mechanical-edits/interpolation-multinode/`.
 
 ## How it relates to the sibling projects

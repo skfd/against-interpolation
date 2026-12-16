@@ -1,0 +1,57 @@
+# DRAFT, 2026-12-16. Thunder Bay: `python run.py --city thunder-bay <command>`.
+# Data in data/thunder-bay/, live challenges in manifest.thunder-bay.json.
+#
+# NOT READY TO GO LIVE. The address import has only uploaded its pilot tile
+# (2026-12-01); it goes on ward by ward. Until the City's points are in OSM,
+# deleting a line loses addresses. `project_id = 0` below makes `create` refuse;
+# before changing it, see "Cities being prepared" in the README.
+
+[t2]
+root = "../address-importer-friend"
+city_dir = "../thunder-bay-address-import"
+
+[city]
+name = "Thunder Bay"
+# The 7 named wards, the partition the import uses. Fort William First Nation
+# lies outside all of them, so its lines are cropped and get no task; its
+# addresses are not imported either.
+neighbourhoods_url = "https://services5.arcgis.com/h9xShea49ZANgOtx/arcgis/rest/services/Wards_Feature_Layer/FeatureServer/0/query?where=1%3D1&outFields=WARD_NAME,WARD_NO&outSR=4326&f=geojson"
+neighbourhood_name_field = "WARD_NAME"
+
+[osm]
+bbox = [48.28, -89.45, 48.53, -89.13]
+overpass_url = "http://127.0.0.1:12345/api/interpreter"
+fallback_urls = ["https://overpass-api.de/api/interpreter",
+                 "https://overpass.private.coffee/api/interpreter",
+                 "https://maps.mail.ru/osm/tools/overpass/api/interpreter"]
+max_age_days = 3
+attempts = 10
+tile_deg = 0.05
+request_delay_s = 1.0
+user_agent = "against-interpolation (+https://github.com/skfd/against-interpolation)"
+
+[coverage]
+match_radius_m = 150
+# The import proposal says in public that lines with no City points on them get
+# no task, so not Guelph's wider set (wiki: Thunder_Bay/Address_Import,
+# "CanVec interpolation").
+task_categories = ["full", "partial"]
+# Holds lines that reach into Fort William First Nation or a neighbouring
+# township.
+require_all_nodes_inside = true
+neighbour_dbs = ["../ontario-address-changes/data/oliver-paipoonge/oliver-paipoonge.db"]
+
+[guidance]
+full = "The City has a point for every number listed above. Check each is mapped, as a node or as the only address on a building, then delete the line."
+partial = "The City has points near this line only for the numbers listed above; the line's other numbers are estimates. Check each listed number is mapped, as a node or as the only address on a building, then delete the line."
+
+[maproulette]
+api_base = "https://maproulette.org/api/v2"
+# 0 makes `create` refuse. When the import is done: 63965, "Address
+# Interpolation Elimination Mapping Party".
+project_id = 0
+challenge_name = "Thunder Bay address interpolation cleanup"
+instructions = "instructions/thunder-bay.md"
+blurb = "Retire redundant addr:interpolation lines in Thunder Bay, now that the City's addresses are mapped."
+checkin_comment = "Removed redundant addr:interpolation line (City of Thunder Bay address points) #maproulette #thunder-bay-interpolation-cleanup"
+upload_batch_size = 1000

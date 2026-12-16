@@ -324,3 +324,12 @@ def test_an_open_task_not_named_after_a_way_is_kept():
     assert [t["name"] for t in keep] == ["odd"]
     assert [t["name"] for t in close] == ["way/1"]
     assert create == [2]
+
+
+@pytest.mark.parametrize("name", ["oakville", "thunder-bay"])
+def test_a_draft_city_cannot_go_live(server, name):
+    server.writes_allowed = False
+    with pytest.raises(SystemExit, match="No project id"):
+        cli.main(["--city", name, "create"])
+    with pytest.raises(SystemExit, match="is a draft"):
+        cli.main(["--city", name, "create", "--project-id", "1"])

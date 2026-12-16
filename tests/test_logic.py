@@ -331,3 +331,24 @@ def test_feature_collection_extra_properties_only_when_given():
     props = tasks.build_feature_collection(
         way, cov, guidance="g", held="outside-city")["features"][0]["properties"]
     assert props["guidance"] == "g" and props["held"] == "outside-city"
+
+
+def test_neighbour_index_finds_a_street_whose_type_is_only_in_full(tmp_path):
+    import sqlite3
+    from interp.coverage import neighbour_index
+    from interp.t2bridge import normalize_street
+
+    db = sqlite3.connect(tmp_path / "n.db")
+    db.execute('CREATE TABLE addresses (number, street, "full", latitude, longitude, max_snapshot_id)')
+    db.executemany("INSERT INTO addresses VALUES (?,?,?,43.4,-79.8,1)", [
+        ("2262", "KIRKBURN", "2262 KIRKBURN DR."),
+        ("7030", "COPENHAGEN", "7030 COPENHAGEN RD UNIT 39"),
+        ("1556", "GAINER CRESCENT", "1556 GAINER CRESCENT"),
+        ("13", "DAMASCUS", None),
+    ])
+    db.commit()
+    db.close()
+    index = neighbour_index(str(tmp_path / "n.db"))
+    for street, number in [("Kirkburn Drive", 2262), ("Copenhagen Road", 7030),
+                           ("Gainer Crescent", 1556), ("Damascus", 13)]:
+        assert [p["num"] for p in index[normalize_street(street)]] == [number]

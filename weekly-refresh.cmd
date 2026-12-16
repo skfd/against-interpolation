@@ -20,10 +20,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\kk\Code\check-git-
 echo [%DATE% %TIME%] weekly refresh starting
 set "FAILED=0"
 call :sync toronto manifest.json
-if exist manifest.guelph.json (
-    call :sync guelph manifest.guelph.json
-) else (
-    echo [%DATE% %TIME%] guelph: no manifest.guelph.json yet, skipped
+for %%C in (guelph oakville thunder-bay) do (
+    if exist manifest.%%C.json (
+        call :sync %%C manifest.%%C.json
+    ) else (
+        echo %%C: no manifest.%%C.json yet, skipped
+    )
 )
 
 REM refresh updates the committed manifests; commit them so the repo reflects

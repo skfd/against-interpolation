@@ -245,6 +245,9 @@ def cmd_create(args, cfg: Config) -> None:
             "No project id. Set maproulette.project_id in config.toml or pass "
             "--project-id."
         )
+    if "TODO" in cfg.instructions_path.read_text(encoding="utf-8"):
+        raise SystemExit(f"{cfg.instructions_path.name} is a draft: it still "
+                         f"has a TODO that mappers would see.")
 
     tasks_path = cfg.data_dir / _TASKS_FILE
     if not tasks_path.exists():

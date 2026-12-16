@@ -1,0 +1,57 @@
+# DRAFT, 2026-12-16. Oakville: `python run.py --city oakville <command>`.
+# Data in data/oakville/, live challenges in manifest.oakville.json.
+#
+# NOT READY TO GO LIVE. The address import has not started (no import plan yet;
+# oakville-address-import/IMPORT_CHECKLIST.md). Until the Town's points are in
+# OSM, deleting a line loses addresses. `project_id = 0` below makes `create`
+# refuse; before changing it, see "Cities being prepared" in the README.
+
+[t2]
+root = "../address-importer-friend"
+# Read only: that checkout is run by another mapper.
+city_dir = "../oakville-address-import"
+
+[city]
+name = "Oakville"
+# The 7 wards, the partition the import uses (100% of address points fall in
+# one). Oakville publishes no neighbourhoods.
+neighbourhoods_url = "https://maps.oakville.ca/oakgis/rest/services/ArcGISOnline/AGO_Oakville_Misc_Layers/MapServer/21/query?where=1%3D1&outFields=WARD&outSR=4326&f=geojson"
+neighbourhood_name_field = "WARD"
+
+[osm]
+bbox = [43.36, -79.83, 43.54, -79.60]
+overpass_url = "http://127.0.0.1:12345/api/interpreter"
+fallback_urls = ["https://overpass-api.de/api/interpreter",
+                 "https://overpass.private.coffee/api/interpreter",
+                 "https://maps.mail.ru/osm/tools/overpass/api/interpreter"]
+max_age_days = 3
+attempts = 10
+tile_deg = 0.05
+request_delay_s = 1.0
+user_agent = "against-interpolation (+https://github.com/skfd/against-interpolation)"
+
+[coverage]
+match_radius_m = 150
+# Toronto's rule: only lines with a City point to verify against. Guelph's wider
+# one (also `uncovered` and `same_number`) rests on every address being in OSM,
+# so decide on it once the import is finished.
+task_categories = ["full", "partial"]
+require_all_nodes_inside = true
+neighbour_dbs = ["../ontario-address-changes/data/burlington/burlington.db",
+                 "../ontario-address-changes/data/milton/milton.db",
+                 "../ontario-address-changes/data/mississauga/mississauga.db"]
+
+[guidance]
+full = "The Town has a point for every number listed above. Check each is mapped, as a node or as the only address on a building, then delete the line."
+partial = "The Town has points near this line only for the numbers listed above; the line's other numbers are estimates. Check each listed number is mapped, as a node or as the only address on a building, then delete the line."
+
+[maproulette]
+api_base = "https://maproulette.org/api/v2"
+# 0 makes `create` refuse. When the import is done: 63965, "Address
+# Interpolation Elimination Mapping Party".
+project_id = 0
+challenge_name = "Oakville address interpolation cleanup"
+instructions = "instructions/oakville.md"
+blurb = "Retire redundant addr:interpolation lines in Oakville, now that the Town's addresses are mapped."
+checkin_comment = "Removed redundant addr:interpolation line (Town of Oakville address points) #maproulette #oakville-interpolation-cleanup"
+upload_batch_size = 1000

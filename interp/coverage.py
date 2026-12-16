@@ -7,6 +7,7 @@ range is redundant with real points; a partially-covered one is not yet safe.
 We load every single-point Toronto address once, bucketed by normalized
 street, then answer each way in memory (one pass, no per-way SQL).
 """
+import re
 import sqlite3
 from collections import defaultdict
 
@@ -83,17 +84,25 @@ def neighbour_index(db_path: str) -> dict[str, list[dict]]:
         latest = conn.execute(
             "SELECT max(max_snapshot_id) FROM addresses").fetchone()[0]
         rows = conn.execute(
-            "SELECT number, street, latitude, longitude FROM addresses "
+            "SELECT number, street, latitude, longitude, \"full\" FROM addresses "
             "WHERE max_snapshot_id=?", (latest,)).fetchall()
     finally:
         conn.close()
     index: dict[str, list[dict]] = defaultdict(list)
-    for number, street, lat, lon in rows:
+    for number, street, lat, lon, full in rows:
         if lat is None or lon is None or not str(number or "").isdigit():
             continue
-        index[normalize_street(street)].append(
-            {"num": int(number), "lat": lat, "lon": lon})
+        # Some sources keep only the bare name in `street` ("KIRKBURN") and the
+        # whole one in `full` ("2262 KIRKBURN DR."), so index under both.
+        for name in {normalize_street(street), normalize_street(_street_in(full))} - {""}:
+            index[name].append({"num": int(number), "lat": lat, "lon": lon})
     return index
+
+
+def _street_in(full: str | None) -> str:
+    """The street in a whole address: "7030 COPENHAGEN RD UNIT 39" -> "COPENHAGEN RD"."""
+    street = re.sub(r"^\s*\d+\s*(1/2|[A-Za-z]\b)?\s*", "", full or "")
+    return re.sub(r"\s+UNIT\b.*$", "", street, flags=re.I).replace(".", "").strip()
 
 
 def neighbour_hits(way: dict, index: dict[str, list[dict]],
