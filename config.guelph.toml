@@ -49,9 +49,9 @@ same_number = "This line runs from a number to the same number, so it interpolat
 
 [maproulette]
 api_base = "https://maproulette.org/api/v2"
-# REQUIRED before `create`: the MapRoulette project the challenge lands in.
-# 0 makes `create` refuse.
-project_id = 0
+# Where the challenge belongs: "Address Interpolation Elimination Mapping Party",
+# shared with Toronto. `create` cannot put it there, so move it by hand once.
+project_id = 63965
 challenge_name = "Guelph address interpolation cleanup"
 instructions = "instructions/guelph.md"
 blurb = "Retire redundant addr:interpolation lines in Guelph, now that every City address is mapped."

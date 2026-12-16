@@ -215,15 +215,24 @@ def _record_in_manifest(
     way_ids = [
         refresh.way_id(ln) for ln in lines
     ]
-    manifest["challenges"][str(challenge_id)] = {
+    entry = manifest["challenges"].setdefault(str(challenge_id), {
         "name": name,
         "neighbourhood": hood,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "fetched_at": fetched,
-        "task_count": len(way_ids),
-        "way_ids": way_ids,
-    }
-    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        "way_ids": [],
+    })
+    entry["fetched_at"] = fetched
+    entry["way_ids"].extend(w for w in way_ids if w not in set(entry["way_ids"]))
+    entry["task_count"] = len(entry["way_ids"])
+    path.write_text(json.dumps(manifest, indent=2), encoding="utf-8", newline="\n")
+
+
+def _manifest_challenges(path: Path) -> dict[str, int]:
+    """{name: id} of the challenges already recorded."""
+    if not path.exists():
+        return {}
+    recorded = json.loads(path.read_text(encoding="utf-8"))["challenges"]
+    return {ch["name"]: int(cid) for cid, ch in recorded.items()}
 
 
 def cmd_create(args, cfg: Config) -> None:
@@ -279,20 +288,16 @@ def cmd_create(args, cfg: Config) -> None:
     name = maproulette.validate_project(cfg.mr_api_base, project_id)
     print(f"  project OK: {name}")
 
-    # MapRoulette's v3 API, the only one that takes our token, puts every new
-    # challenge into the owner's default project. So the challenges are made by
-    # hand and found here by name, all of them before anything is uploaded.
-    existing = maproulette.challenges_by_name(cfg.mr_api_base, project_id)
+    existing = {
+        **maproulette.challenges_by_name(cfg.mr_api_base, project_id),
+        **_manifest_challenges(cfg.manifest_path),
+    }
     names = {hood: f"{challenge_name} - {hood}" if hood else challenge_name
              for hood in groups}
     missing = sorted(n for n in names.values() if n not in existing)
-    if missing:
-        raise SystemExit(
-            f"MapRoulette's API cannot create a challenge in a chosen project. "
-            f"Create these in project {project_id} on maproulette.org, with the "
-            f"text of {cfg.instructions_path.name} as instructions, then run "
-            f"this again:\n  " + "\n  ".join(missing)
-        )
+    for n in missing:
+        print(f"  {'would create' if args.dry_run else 'will create'} "
+              f"challenge '{n}', unlisted")
 
     if args.dry_run:
         print("--dry-run: stopping before uploading.")
@@ -300,12 +305,26 @@ def cmd_create(args, cfg: Config) -> None:
 
     maproulette.check_token(cfg.mr_api_base)
     failures: list[str] = []
+    made: list[int] = []
     for hood, lines in sorted(groups.items(), key=lambda kv: kv[0] or ""):
-        full_name, challenge_id = names[hood], existing[names[hood]]
-        print(f"Uploading {len(lines)} tasks to challenge {challenge_id} "
-              f"'{full_name}'...")
+        full_name = names[hood]
         by_way = {refresh.way_id(ln): ln for ln in lines}
         try:
+            if full_name in existing:
+                challenge_id = existing[full_name]
+            else:
+                challenge_id = maproulette.create_challenge(
+                    cfg.mr_api_base, full_name, cfg.mr_blurb,
+                    cfg.instructions_path.read_text(encoding="utf-8"),
+                    cfg.mr_checkin_comment,
+                )
+                made.append(challenge_id)
+                # Before the upload: if that fails, the next `create` or
+                # `refresh` fills this challenge instead of making another.
+                _record_in_manifest(cfg.manifest_path, project_id, challenge_id,
+                                    full_name, hood, [], fetched)
+            print(f"Uploading {len(lines)} tasks to challenge {challenge_id} "
+                  f"'{full_name}'...")
             refused = _sync_challenge(cfg, challenge_id, [], by_way, failures)
         except (maproulette.MaprouletteError, requests.RequestException) as e:
             _note_failure(failures, full_name, e)
@@ -314,10 +333,32 @@ def cmd_create(args, cfg: Config) -> None:
             cfg.manifest_path, project_id, challenge_id, full_name, hood,
             [ln for w, ln in by_way.items() if w not in refused], fetched,
         )
+    if made:
+        # v3, the only API that takes our token, cannot choose the project.
+        print(f"\nCreated unlisted, in your home project. On maproulette.org, use "
+              f"'Move challenge' to put each into project {project_id}, then run "
+              f"`publish`:")
+        for cid in made:
+            print(f"  https://maproulette.org/browse/challenges/{cid}")
     _fail_if_any(failures)
-    print(
-        f"Done. View: https://maproulette.org/admin/project/{project_id}"
-    )
+    print("\nDone.")
+
+
+def cmd_publish(args, cfg: Config) -> None:
+    """List the city's challenges publicly; `create` leaves new ones unlisted."""
+    from . import maproulette
+
+    challenges = _manifest_challenges(cfg.manifest_path)
+    if not challenges:
+        raise SystemExit(f"No challenges in {cfg.manifest_path.name}.")
+    failures: list[str] = []
+    for name, cid in challenges.items():
+        try:
+            maproulette.make_public(cfg.mr_api_base, cid)
+            print(f"  public: {cid} {name}")
+        except (maproulette.MaprouletteError, requests.RequestException) as e:
+            _note_failure(failures, name, e)
+    _fail_if_any(failures)
 
 
 def _note_failure(failures: list[str], name: str, error) -> None:
@@ -441,12 +482,13 @@ def cmd_refresh(args, cfg: Config) -> None:
         maproulette.check_token(cfg.mr_api_base)
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    covered = {ch["neighbourhood"] for ch in manifest["challenges"].values()}
     failures: list[str] = []
     for e in todo:
         cid = e["challenge_id"]
         ch = manifest["challenges"][str(cid)]
         print(f"\n{e['name']} (challenge {cid}):")
-        lines = hood_lines.get(e["neighbourhood"], {})
+        lines = refresh.lines_for(hood_lines, e["neighbourhood"], covered)
         try:
             refused = _sync_challenge(
                 cfg, cid, e["gone"], {w: lines[w] for w in e["new"]}, failures,
@@ -488,7 +530,7 @@ def main(argv=None) -> None:
     s = sub.add_parser("stats", help="print the last build's coverage breakdown")
     s.set_defaults(func=cmd_stats)
 
-    c = sub.add_parser("create", help="upload the first tasks to challenges that exist by name")
+    c = sub.add_parser("create", help="create the city's challenges, unlisted, and upload their first tasks")
     c.add_argument("--project-id", type=int, help="override config project id")
     c.add_argument("--name", help="override config challenge name")
     c.add_argument("--limit", type=int, help="upload only the first N tasks")
@@ -498,6 +540,9 @@ def main(argv=None) -> None:
                    help="comma-separated neighbourhood filter (with --by-neighbourhood)")
     c.add_argument("--dry-run", action="store_true", help="validate, don't upload")
     c.set_defaults(func=cmd_create)
+
+    pub = sub.add_parser("publish", help="make the city's challenges public")
+    pub.set_defaults(func=cmd_publish)
 
     r = sub.add_parser(
         "refresh",

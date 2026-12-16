@@ -40,8 +40,10 @@ and `manifest.<city>.json`:
 ```bash
 python run.py --city guelph fetch
 python run.py --city guelph build
-python run.py --city guelph create --by-neighbourhood --dry-run
+python run.py --city guelph create --dry-run
 ```
+
+Guelph has one challenge for the whole city, Toronto one per neighbourhood.
 
 **Guelph** (`config.guelph.toml`, `instructions/guelph.md`) differs from
 Toronto in what it tasks. The City's 2026 gap-fill import put every City
@@ -101,7 +103,7 @@ Then edit `config.toml`:
   [`toronto-2-address-import`](https://github.com/toronto-maps/toronto-2-address-import)
   city checkout. `build` reads its address DB, so clone it too. Defaults to a
   sibling checkout.
-- `[maproulette] project_id` — the MapRoulette project the challenge lands in
+- `[maproulette] project_id` — the MapRoulette project the challenges belong in
   (required before `create`).
 
 ## Run
@@ -115,14 +117,16 @@ python run.py fetch --bbox "43.645,-79.42,43.665,-79.39"
 python run.py build
 python run.py stats          # coverage breakdown of the last build
 
-# 3. Upload tasks to challenges that already exist in the project, found by
-#    name. Needs MAPROULETTE_API_KEY set and a real project_id. Preview first
-#    (it names the challenges you still have to create on maproulette.org):
+# 3. Create the challenges that don't exist yet, unlisted, and upload their
+#    tasks. Needs MAPROULETTE_API_KEY set and a real project_id. Preview first:
 python run.py create --dry-run
 python run.py create --limit 20      # upload a small first batch
 python run.py create                 # full upload
 python run.py create --name "..."    # override the challenge name (test runs)
 python run.py create --by-neighbourhood   # one challenge per neighbourhood
+#    Then, on maproulette.org, use "Move challenge" to put each new one into the
+#    project, check it, and make it public:
+python run.py publish
 
 # 4. Later: sync the live challenges with a fresh fetch+build. Closes tasks
 #    whose ways are gone from OSM and uploads tasks for
@@ -177,6 +181,7 @@ $env:MAPROULETTE_API_KEY = "<your token>"
   completely, nothing is uploaded.
 - **Failures:** a new task MapRoulette refuses is dropped and reported; a challenge
   that fails is skipped. The rest goes on, and the command exits 1 at the end.
-- `create` and `refresh` are the outward-facing steps. The API cannot yet create a
-  challenge in a chosen project, so `create` fills challenges made by hand. Make
-  them difficulty "expert" and requiring local knowledge.
+- `create`, `publish` and `refresh` are the outward-facing steps. The API puts every
+  new challenge into your home project and cannot move it, so that one step is
+  yours, on maproulette.org. `create` records a challenge before filling it, so
+  after a failed upload run it again: it makes no second one.

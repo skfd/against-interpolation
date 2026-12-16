@@ -124,6 +124,41 @@ def challenges_by_name(api_base: str, project_id: int) -> dict[str, int]:
     return {c["name"]: c["id"] for c in listed}
 
 
+def create_challenge(
+    api_base: str, name: str, description: str, instruction: str,
+    changeset_comment: str,
+) -> int:
+    """Create an empty, unlisted challenge and return its id.
+
+    It lands in the token owner's home project; v3 offers no other. Not retried:
+    a timeout may hide a success, and a second try would make a twin.
+    """
+    resp = _session(with_token=True).post(
+        f"{_v3(api_base)}/challenges", timeout=120,
+        json={
+            "name": name, "description": description, "instruction": instruction,
+            "difficulty": "expert", "changeset_comment": changeset_comment,
+        },
+    )
+    if not resp.ok:
+        raise MaprouletteError(
+            f"Creating challenge '{name}' failed ({resp.status_code}): {resp.text}"
+        )
+    return resp.json()["id"]
+
+
+def make_public(api_base: str, challenge_id: int) -> None:
+    resp = _request_with_retry(
+        _session(with_token=True).patch, f"{_v3(api_base)}/challenges/{challenge_id}",
+        json={"visibility": "public"}, timeout=120,
+    )
+    if not resp.ok:
+        raise MaprouletteError(
+            f"Making challenge {challenge_id} public failed "
+            f"({resp.status_code}): {resp.text}"
+        )
+
+
 def get_tasks(api_base: str, challenge_id: int) -> list[dict]:
     """Return {id, name, status, feature} for every task in the challenge.
 

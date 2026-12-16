@@ -38,6 +38,8 @@ class FakeServer:
         self.busy = 0
         self.hidden = 0
         self.token_works = True
+        self.made = []
+        self.public = []
 
     def session(self, with_token=False):
         if with_token:
@@ -64,6 +66,19 @@ class FakeServer:
         count = lambda *st: sum(s in st for s in stored.values())  # noqa: E731
         return _Reply(200, {"counts": {
             "open": count(0, 3), "closed": count(4, 9), "resolved": count(1, 2, 5, 6)}})
+
+    def post(self, url, body):
+        assert self.writes_allowed, "a dry run must not write"
+        assert url == "https://mr.test/api/v3/challenges"
+        self.made.append(body)
+        cid = 900 + len(self.made)
+        self.challenges[cid] = {}
+        return _Reply(201, {"id": cid})
+
+    def patch(self, url, body):
+        assert body == {"visibility": "public"}
+        self.public.append(int(url.split("/")[-1]))
+        return _Reply(200, {})
 
     def put(self, url, body):
         assert self.writes_allowed, "a dry run must not write"
@@ -95,6 +110,14 @@ class _Session:
 
     def get(self, url, params=None, timeout=None):
         return self.server.get(url, params, self.with_token)
+
+    def post(self, url, json=None, timeout=None):
+        assert self.with_token
+        return self.server.post(url, json)
+
+    def patch(self, url, json=None, timeout=None):
+        assert self.with_token
+        return self.server.patch(url, json)
 
     def put(self, url, data=None, headers=None, timeout=None):
         assert self.with_token
@@ -254,19 +277,45 @@ def test_a_bad_token_fails_before_any_write(server, city, monkeypatch):
     assert server.uploads == []
 
 
-def test_create_fills_challenges_made_by_hand(server, city):
+def test_create_makes_only_the_challenges_that_are_missing(server, city):
     argv = ("create", "--project-id", "1", "--name", "X", "--by-neighbourhood")
     lines = [_line(1), _line(2, "Beta")]
     server.names = {"X - Alpha": 10}
-    with pytest.raises(SystemExit, match="X - Beta"):
-        city.run(*argv, lines=lines)
-    assert server.uploads == []
+    server.challenges = {10: {}}
+    server.writes_allowed = False
+    city.run(*argv, "--dry-run", lines=lines)
 
-    server.names["X - Beta"] = 20
-    server.challenges = {10: {}, 20: {}}
+    server.writes_allowed = True
     city.run(*argv, lines=lines)
-    assert server.challenges == {10: {"way/1": 0}, 20: {"way/2": 0}}
-    assert city.manifest["challenges"]["20"]["way_ids"] == [2]
+    assert [c["name"] for c in server.made] == ["X - Beta"]
+    assert "{{street}}" in server.made[0]["instruction"]
+    assert server.challenges == {10: {"way/1": 0}, 901: {"way/2": 0}}
+    assert city.manifest["challenges"]["901"]["way_ids"] == [2]
+    city.run("publish")
+    assert server.public == [10, 901]
+
+
+def test_a_failed_first_upload_is_resumed_without_a_second_challenge(server, city):
+    argv = ("create", "--project-id", "1", "--name", "X")
+    server.broken[901] = 500
+    with pytest.raises(SystemExit, match="500"):
+        city.run(*argv, lines=[_line(1), _line(2, "Beta")])
+    assert city.manifest["challenges"]["901"]["way_ids"] == []
+
+    server.broken.clear()
+    city.run(*argv, lines=[_line(1), _line(2, "Beta")])
+    assert len(server.made) == 1
+    assert server.challenges == {901: {"way/1": 0, "way/2": 0}}
+    assert city.manifest["challenges"]["901"]["way_ids"] == [1, 2]
+
+
+def test_a_city_wide_challenge_gets_the_new_lines_of_every_neighbourhood(server, city, capsys):
+    server.challenges[10] = {"way/1": 0}
+    city.challenge(10, None, [1])
+    city.run("refresh", osm_ways=[1, 2, 3], lines=[_line(1), _line(2), _line(3, "Beta")])
+    assert server.challenges[10] == {"way/1": 0, "way/2": 0, "way/3": 0}
+    assert city.manifest["challenges"]["10"]["way_ids"] == [1, 2, 3]
+    assert "have no challenge" not in capsys.readouterr().out
 
 
 def test_an_open_task_not_named_after_a_way_is_kept():

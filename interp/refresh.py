@@ -35,6 +35,17 @@ def lines_by_hood(task_lines: list[str]) -> dict[str, dict[int, str]]:
     return out
 
 
+def lines_for(
+    hood_lines: dict[str, dict[int, str]], hood: str | None, covered: set,
+) -> dict[int, str]:
+    """The build's lines that belong to a challenge: its neighbourhood's, or for
+    a city-wide challenge (no neighbourhood) all that no other challenge covers."""
+    if hood is not None:
+        return hood_lines.get(hood, {})
+    return {w: ln for h, lines in hood_lines.items() if h not in covered
+            for w, ln in lines.items()}
+
+
 def plan(
     manifest: dict,
     live_way_ids: set[int],
@@ -52,6 +63,7 @@ def plan(
     # A way already tracked by ANY challenge is never "new" — guards against
     # double-uploading a way whose neighbourhood assignment shifted.
     claimed = {w for ch in challenges.values() for w in ch["way_ids"]}
+    covered = {ch["neighbourhood"] for ch in challenges.values()}
 
     entries = []
     for cid, ch in challenges.items():
@@ -63,13 +75,12 @@ def plan(
             "neighbourhood": hood,
             "gone": sorted(manifest_ways - live_way_ids),
             "new": sorted(
-                w for w in hood_lines.get(hood, {}) if w not in claimed
+                w for w in lines_for(hood_lines, hood, covered) if w not in claimed
             ),
         })
     entries.sort(key=lambda e: e["neighbourhood"] or "")
 
-    covered = {ch["neighbourhood"] for ch in challenges.values()}
-    orphan_hoods = sorted(set(hood_lines) - covered)
+    orphan_hoods = [] if None in covered else sorted(set(hood_lines) - covered)
     return entries, orphan_hoods
 
 
