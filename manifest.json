@@ -1065,7 +1065,7 @@
       "neighbourhood": "New Toronto",
       "created_at": "2026-06-11T17:30:00+00:00",
       "fetched_at": "2026-06-11T17:40:14+00:00",
-      "task_count": 186,
+      "task_count": 188,
       "way_ids": [
         72373503,
         72373504,
@@ -1252,9 +1252,11 @@
         118407085,
         400231725,
         400231793,
-        681911595
+        681911595,
+        72373584,
+        72373856
       ],
-      "refreshed_at": "2026-12-16T17:04:18+00:00"
+      "refreshed_at": "2026-12-22T04:17:26+00:00"
     },
     "55381": {
       "name": "Toronto address interpolation cleanup - Agincourt North",
@@ -6720,7 +6722,7 @@
       "neighbourhood": "Bridle Path-Sunnybrook-York Mills",
       "created_at": "2026-06-14T01:38:35+00:00",
       "fetched_at": "2026-06-14T00:58:12+00:00",
-      "task_count": 395,
+      "task_count": 396,
       "way_ids": [
         66257071,
         66257076,
@@ -7116,9 +7118,10 @@
         66273136,
         66275490,
         66275578,
-        66275638
+        66275638,
+        66257197
       ],
-      "refreshed_at": "2026-12-16T17:04:18+00:00"
+      "refreshed_at": "2026-12-22T04:17:26+00:00"
     },
     "55400": {
       "name": "Toronto address interpolation cleanup - Broadview North",
@@ -33434,7 +33437,7 @@
       "neighbourhood": "Runnymede-Bloor West Village",
       "created_at": "2026-06-14T03:28:37+00:00",
       "fetched_at": "2026-06-14T00:58:12+00:00",
-      "task_count": 225,
+      "task_count": 231,
       "way_ids": [
         67800040,
         67800042,
@@ -33660,8 +33663,15 @@
         67800972,
         67800978,
         401038925,
-        401039049
-      ]
+        401039049,
+        67799984,
+        67800245,
+        67800278,
+        67800430,
+        67800501,
+        67800852
+      ],
+      "refreshed_at": "2026-12-22T04:17:26+00:00"
     },
     "55499": {
       "name": "Toronto address interpolation cleanup - Rustic",
@@ -33861,7 +33871,8 @@
         66242957,
         66242961,
         66243360
-      ]
+      ],
+      "refreshed_at": "2026-12-22T04:17:26+00:00"
     },
     "55500": {
       "name": "Toronto address interpolation cleanup - Scarborough Village",
@@ -40931,7 +40942,7 @@
         400998968,
         400999496
       ],
-      "refreshed_at": "2026-12-16T17:04:18+00:00"
+      "refreshed_at": "2026-12-22T04:17:26+00:00"
     },
     "55523": {
       "name": "Toronto address interpolation cleanup - Weston-Pelham Park",
