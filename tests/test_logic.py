@@ -7,7 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from interp import geo  # noqa: E402
 from interp import hoods  # noqa: E402
-from interp.coverage import _parity_sequence, coverage_for_way  # noqa: E402
+from interp.coverage import (  # noqa: E402
+    _parity_sequence, coverage_for_way, with_street_alias)
 from interp import refresh  # noqa: E402
 from interp import tasks  # noqa: E402
 
@@ -62,6 +63,21 @@ def test_coverage_full_partial_uncovered_unknown():
 
     unknown = coverage_for_way(_way(4, 4, "even", "Main St", geom), pts, 150)
     assert unknown["category"] == "unknown"
+
+
+def test_street_alias_lets_a_line_match():
+    geom = [(43.650, -79.400), (43.650, -79.399)]
+    pts = {"TWELFTH ST": [
+        {"num": 1, "lat": 43.650, "lon": -79.3995, "apid": 11, "full": "1 Twelfth St"}]}
+    aliases = {"12th Street": "Twelfth Street"}
+    way = _way(1, 3, "odd", "12th Street", geom)
+    assert coverage_for_way(way, pts, 150)["category"] == "uncovered"
+    aliased = with_street_alias(way, aliases)
+    assert coverage_for_way(aliased, pts, 150)["category"] == "partial"
+    assert way["street"] == "12th Street"  # the fetched record is left alone
+    # other names, and a line with none, pass through
+    for street in ("Main St", None):
+        assert with_street_alias(_way(1, 3, "odd", street, geom), aliases)["street"] == street
 
 
 def test_coverage_respects_radius():

@@ -174,6 +174,9 @@ $env:MAPROULETTE_API_KEY = "<your token>"
 - **Coverage matching** keys on the normalized street name **and** a distance
   guard (`coverage.match_radius_m`, default 150 m) from the interpolation line,
   so the same street name in different GTA municipalities doesn't cross-match.
+- **Street aliases:** where a line's end nodes spell a street differently from the
+  City ("12th Street" for Twelfth Street), `[coverage.street_aliases]` maps it to
+  the road's name. The list is kept by hand, one entry per confirmed street.
 - The coverage category (`full`/`partial`) is kept as a hidden task property
   and in the `build` stats; it is **not** shown to mappers. An interpolation
   range enumerates estimates, not real addresses, so "missing" intermediate

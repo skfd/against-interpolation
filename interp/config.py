@@ -58,6 +58,9 @@ class Config:
     # City point to verify against; a city may also task the rest, with the
     # per-task `guidance` property saying what to do instead.
     task_categories: tuple[str, ...] = ("full", "partial")
+    # {street as the line's end nodes spell it: the road's name}, applied before
+    # matching. The task shows the road's name.
+    street_aliases: dict[str, str] = field(default_factory=dict)
     # A line with any node outside the neighbourhood polygons is held back:
     # the city's roster does not speak there.
     require_all_nodes_inside: bool = False
@@ -125,6 +128,8 @@ def load(city: str | None = None) -> Config:
     out.hoods_url = str(c.get("neighbourhoods_url", out.hoods_url))
     out.hood_name_field = str(c.get("neighbourhood_name_field", out.hood_name_field))
     out.task_categories = tuple(cov.get("task_categories", out.task_categories))
+    out.street_aliases = {
+        str(k): str(v) for k, v in cov.get("street_aliases", {}).items()}
     out.require_all_nodes_inside = bool(
         cov.get("require_all_nodes_inside", out.require_all_nodes_inside))
     out.neighbour_dbs = [str((ROOT / p).resolve()) for p in cov.get("neighbour_dbs", [])]

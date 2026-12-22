@@ -121,6 +121,12 @@ def neighbour_hits(way: dict, index: dict[str, list[dict]],
     })
 
 
+def with_street_alias(way: dict, aliases: dict[str, str]) -> dict:
+    """The way under its road's name, if its own spelling has an alias."""
+    street = way.get("street")
+    return {**way, "street": aliases[street]} if street in aliases else way
+
+
 def coverage_for_way(
     way: dict, index: dict[str, list[dict]], radius_m: float
 ) -> dict:

@@ -70,6 +70,7 @@ def cmd_build(args, cfg: Config) -> None:
     excluded: list[str] = []
     outside: list[str] = []
     for way in ways:
+        way = coverage.with_street_alias(way, cfg.street_aliases)
         mid_lat, mid_lon = hoods.midpoint(way["geometry"])
         hood = hoods.locate(mid_lat, mid_lon, hood_polys)
         cov = coverage.coverage_for_way(way, index, cfg.match_radius_m)

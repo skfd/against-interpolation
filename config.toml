@@ -43,6 +43,13 @@ request_delay_s = 1.0
 # same street name across municipalities (e.g. several "Main St" in the GTA).
 match_radius_m = 150
 
+# Street names on the lines' end nodes that the City spells differently, as
+# exact end-node spelling = the road's name. Without an entry the line finds no
+# City points and is held back. Add names by hand, not from OSM's alt_name: some
+# alt_names are another Toronto road's real name.
+[coverage.street_aliases]
+"12th Street" = "Twelfth Street"  # New Toronto; the road has alt_name=12th Street
+
 [maproulette]
 api_base = "https://maproulette.org/api/v2"
 # REQUIRED before `create`: the MapRoulette project the challenge lands in.
