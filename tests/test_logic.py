@@ -80,6 +80,15 @@ def test_street_alias_lets_a_line_match():
         assert with_street_alias(_way(1, 3, "odd", street, geom), aliases)["street"] == street
 
 
+def test_source_street_key_applies_the_imports_overrides():
+    from interp.t2bridge import normalize_street, source_street_key
+    # Toronto's override table: the City's spelling lands on OSM's name
+    assert source_street_key("Sunnyslope Ave") == normalize_street("Sunny Slope")
+    assert source_street_key("KATHLEEN AVE") == normalize_street("Kathleen Crescent")
+    # a street with no override only loses its spelling differences
+    assert source_street_key("Twelfth St") == normalize_street("Twelfth Street")
+
+
 def test_coverage_respects_radius():
     geom = [(43.650, -79.400), (43.650, -79.399)]
     # point on the right street + number but ~330 m away (0.003 deg lat)

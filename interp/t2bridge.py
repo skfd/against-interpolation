@@ -21,6 +21,15 @@ from t2 import conflate  # noqa: E402
 
 normalize_street = conflate.normalize_street
 
+
+def source_street_key(name: str | None) -> str:
+    """The key the import matches a City street name on, built the same way as
+    `t2.candidates` builds `street_norm`: the city's `[streets.overrides]`,
+    then the full suffix, then the normalizer. OSM's names get
+    `normalize_street` alone, as in `t2.conflate`."""
+    return normalize_street(
+        conflate.expand_street_name(conflate.apply_street_override(name)))
+
 # Which city the engine was bound to, fixed at import. `cmd_build` checks it
 # against the city it was asked for, so a mis-ordered import fails loudly
 # instead of matching one city's lines against another city's addresses.

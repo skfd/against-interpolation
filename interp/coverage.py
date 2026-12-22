@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from . import geo
 from .config import Config
-from .t2bridge import normalize_street, source_db
+from .t2bridge import normalize_street, source_db, source_street_key
 
 
 def _parity_sequence(lo: int, hi: int, parity: str | None) -> list[int]:
@@ -31,7 +31,8 @@ def _parity_sequence(lo: int, hi: int, parity: str | None) -> list[int]:
 
 def build_index(snap_id: int) -> dict[str, list[dict]]:
     """{normalized_street: [{num, lat, lon, apid, full}, ...]} over all active
-    single-point (hi_num IS NULL) Toronto addresses."""
+    single-point (hi_num IS NULL) Toronto addresses, keyed as the import keys
+    them."""
     # The engine's tracker schema is city-generic; expr() projects the logical
     # fields (lo_num, street, ...) through Toronto's [source_fields] recipe.
     lo = source_db.expr("lo_num", "")
@@ -61,7 +62,7 @@ def build_index(snap_id: int) -> dict[str, list[dict]]:
     for r in rows:
         if r["latitude"] is None or r["longitude"] is None:
             continue
-        index[normalize_street(r["linear_name_full"])].append(
+        index[source_street_key(r["linear_name_full"])].append(
             {
                 "num": int(r["lo_num"]),
                 "lat": r["latitude"],

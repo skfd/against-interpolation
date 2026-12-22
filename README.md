@@ -171,7 +171,10 @@ $env:MAPROULETTE_API_KEY = "<your token>"
 
 ## Notes
 
-- **Coverage matching** keys on the normalized street name **and** a distance
+- **Street names match as in the address import:** the City's name goes through the
+  city checkout's `[streets.overrides]` and the engine's normalizer, OSM's through the
+  normalizer alone. A new override there takes effect here at the next `build`.
+- **Coverage matching** keys on that street name **and** a distance
   guard (`coverage.match_radius_m`, default 150 m) from the interpolation line,
   so the same street name in different GTA municipalities doesn't cross-match.
 - **Street aliases:** where a line's end nodes spell a street differently from the
